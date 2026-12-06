@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, quote, quote_plus, urljoin, urlsplit
 import requests
 from bs4 import BeautifulSoup
 
-VERSION = '5.1'
+VERSION = '5.2'
 STORES = [
     'emaxme.com', 'carrefouruae.com', 'luluhypermarket.com', 'sharafdg.com',
     'jumbo.ae', 'eros.ae', 'amazon.ae', 'noon.com', 'betterlifeuae.com',
@@ -156,6 +156,10 @@ def safe_error(value):
     return re.sub(r'\s+', ' ', s).strip()[:200]
 
 
+class GoogleNoResults(RuntimeError):
+    """SearchAPI reported Google's exact no-results message."""
+
+
 def api_search(engine, query, **extra):
     params = {'engine': engine, 'q': query, 'gl': 'ae', 'hl': 'en',
               'api_key': os.environ['SEARCHAPI_KEY']}
@@ -174,6 +178,10 @@ def api_search(engine, query, **extra):
     if not isinstance(data, dict):
         raise RuntimeError('SearchAPI HTTP 200: invalid JSON response')
     if data.get('error'):
+        if (engine == 'google' and data.get('organic_results') in (None, [])
+                and data['error'] in ("Google didn't return any results.",
+                                      'Google didn’t return any results.')):
+            raise GoogleNoResults('Google returned no results')
         raise RuntimeError('SearchAPI HTTP 200: ' + safe_error(data['error']))
     return data
 
@@ -280,7 +288,7 @@ def inspect(url, domain):
         while True:
             try:
                 response = requests.get(current, timeout=20, allow_redirects=False,
-                                        headers={'User-Agent': 'MicrowaveDealTracker/5.1',
+                                        headers={'User-Agent': 'MicrowaveDealTracker/5.2',
                                                  'Accept': 'text/html,application/xhtml+xml',
                                                  'Accept-Language': 'en-AE,en;q=0.9'})
             except requests.ReadTimeout:
@@ -491,6 +499,10 @@ def verify_model(deal, cache, stats, deferred=None, failed=None):
         logging.info('Checking %s: %s', 'model' if model else 'product name', model or name)
         try:
             data = api_search('google', query)
+        except GoogleNoResults:
+            stats['model_no_results'] = stats.get('model_no_results', 0) + 1
+            logging.info('Model search returned no results; caching as inconclusive')
+            data = {'organic_results': []}
         except (RuntimeError, ValueError, KeyError) as exc:
             stats['model_search_failed'] += 1
             if failed is not None:
@@ -619,7 +631,7 @@ def main():
     state = load_state()
     stats = {'retailer_searches': 0, 'retailer_failed': 0, 'shopping_searches': 0,
              'shopping_failed': 0, 'model_searches': 0, 'model_search_failed': 0,
-             'model_missing': 0, 'model_budget_skipped': 0, 'model_cache_hits': 0,
+             'model_no_results': 0, 'model_missing': 0, 'model_budget_skipped': 0, 'model_cache_hits': 0,
              'retailer_pages_checked': 0, 'retailer_pages_accessible': 0,
              'retailer_pages_unavailable': 0}
     candidates = []
@@ -729,7 +741,8 @@ def main():
                    f"Retailer search failures: {stats['retailer_failed']}/{stats['retailer_searches']}\n"
                    f"Retailer pages unavailable: {stats['retailer_pages_unavailable']}/{stats['retailer_pages_checked']}\n"
                    f"Shopping search failures: {stats['shopping_failed']}/{stats['shopping_searches']}\n"
-                   f"Model searches: {stats['model_searches']}/{MAX_MODEL_SEARCHES}; failures: {stats['model_search_failed']}")
+                   f"Model searches: {stats['model_searches']}/{MAX_MODEL_SEARCHES}; "
+                   f"no results: {stats['model_no_results']}; failures: {stats['model_search_failed']}")
         try:
             telegram(summary)
         except RuntimeError as exc:
