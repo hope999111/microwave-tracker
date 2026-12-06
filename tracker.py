@@ -10,7 +10,7 @@ STATE = Path('seen.json')
 logging.basicConfig(level=logging.INFO)
 
 def search(domain):
-    r = requests.get('https://www.searchapi.io/api/v1/search', params={'engine':'google','q':f'site:{domain} inverter microwave UAE 30L OR 32L OR 34L OR 42L OR 56L','location':'United Arab Emirates','api_key':os.environ['SEARCHAPI_KEY']}, timeout=25)
+    r = requests.get('https://www.searchapi.io/api/v1/search', params={'engine':'google','q':f'site:{domain} inverter microwave','location':'United Arab Emirates','api_key':os.environ['SEARCHAPI_KEY']}, timeout=25)
     r.raise_for_status()
     return [x['link'] for x in r.json().get('organic_results',[]) if x.get('link')]
 
