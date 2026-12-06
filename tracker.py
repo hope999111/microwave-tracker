@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, quote, quote_plus, urljoin, urlsplit
 import requests
 from bs4 import BeautifulSoup
 
-VERSION = '5.0'
+VERSION = '5.1'
 STORES = [
     'emaxme.com', 'carrefouruae.com', 'luluhypermarket.com', 'sharafdg.com',
     'jumbo.ae', 'eros.ae', 'amazon.ae', 'noon.com', 'betterlifeuae.com',
@@ -266,17 +266,55 @@ def product_candidates(product, url):
 def inspect(url, domain):
     if not valid_url(url, domain) or domain not in STORES:
         return [], 'invalid'
-    try:
-        response = requests.get(url, timeout=20, allow_redirects=False,
-                                headers={'User-Agent': 'MicrowaveDealTracker/5.0',
-                                         'Accept': 'text/html,application/xhtml+xml',
-                                         'Accept-Language': 'en-AE,en;q=0.9'})
-        if response.status_code != 200:
-            logging.info('%s | HTTP %s', domain, response.status_code)
+    # Follow only a few explicit HTTPS redirects to the same retailer. Never
+    # retry access denials or follow a redirect to a different retailer.
+    current = url
+    visited = set()
+    transient_retry_used = False
+    redirects = 0
+    while True:
+        if current in visited:
+            logging.info('%s | retailer page redirect loop', domain)
             return [], 'unavailable'
-    except requests.RequestException as exc:
-        logging.warning('%s | %s', domain, type(exc).__name__)
-        return [], 'unavailable'
+        visited.add(current)
+        while True:
+            try:
+                response = requests.get(current, timeout=20, allow_redirects=False,
+                                        headers={'User-Agent': 'MicrowaveDealTracker/5.1',
+                                                 'Accept': 'text/html,application/xhtml+xml',
+                                                 'Accept-Language': 'en-AE,en;q=0.9'})
+            except requests.ReadTimeout:
+                if not transient_retry_used:
+                    transient_retry_used = True
+                    logging.info('%s | retailer page timed out; retrying once', domain)
+                    continue
+                logging.warning('%s | retailer page ReadTimeout', domain)
+                return [], 'unavailable'
+            except requests.RequestException as exc:
+                logging.warning('%s | retailer page %s', domain, type(exc).__name__)
+                return [], 'unavailable'
+            if response.status_code == 503 and not transient_retry_used:
+                transient_retry_used = True
+                logging.info('%s | retailer page HTTP 503; retrying once', domain)
+                continue
+            break
+        if response.status_code in (301, 302, 303, 307, 308):
+            location = response.headers.get('Location', '')
+            try:
+                target = urljoin(current, location) if location else ''
+            except (TypeError, ValueError):
+                target = ''
+            if redirects >= 3 or not valid_url(target, domain):
+                logging.info('%s | retailer page redirect unavailable or outside retailer', domain)
+                return [], 'unavailable'
+            current = target
+            redirects += 1
+            continue
+        if response.status_code != 200:
+            logging.info('%s | retailer page HTTP %s', domain, response.status_code)
+            return [], 'unavailable'
+        break
+    url = current
     soup = BeautifulSoup(response.text, 'html.parser')
     products = []
     for tag in soup.select('script[type="application/ld+json"]'):
@@ -425,7 +463,7 @@ def query_name(name):
     return ' '.join(words[:14])[:160].strip()
 
 
-def verify_model(deal, cache, stats):
+def verify_model(deal, cache, stats, deferred=None, failed=None):
     if deal.get('inverter') == 'positive':
         return True
     model = extract_model(deal)
@@ -435,9 +473,18 @@ def verify_model(deal, cache, stats):
         return False
     key = 'model:' + model if model else 'name:' + name.lower()
     record = cache_get(cache, key)
+    if record is not None:
+        stats['model_cache_hits'] = stats.get('model_cache_hits', 0) + 1
+        logging.info('Cached inverter evidence: %s', record['status'])
     if record is None:
+        if failed is not None and key in failed:
+            logging.info('Skipping repeated model search after failure in this run')
+            return False
         if stats['model_searches'] >= MAX_MODEL_SEARCHES:
-            stats['model_budget_skipped'] += 1
+            if deferred is None or key not in deferred:
+                stats['model_budget_skipped'] += 1
+                if deferred is not None:
+                    deferred.add(key)
             return False
         stats['model_searches'] += 1
         query = ('"' + model + '" microwave inverter specifications') if model else (name + ' microwave inverter specifications')
@@ -446,6 +493,8 @@ def verify_model(deal, cache, stats):
             data = api_search('google', query)
         except (RuntimeError, ValueError, KeyError) as exc:
             stats['model_search_failed'] += 1
+            if failed is not None:
+                failed.add(key)
             logging.warning('Model search failed: %s', safe_error(exc))
             return False
         statuses = []
@@ -487,6 +536,7 @@ def verify_model(deal, cache, stats):
                   'checked_at': now.isoformat(),
                   'expires_at': (now + (MODEL_TTL if status != 'unknown' else UNKNOWN_TTL)).isoformat()}
         cache[key] = record
+        logging.info('Model search inverter evidence: %s', status)
     if record['status'] == 'positive':
         deal['inverter'] = 'positive'
         deal['inverter_verified'] = False
@@ -569,7 +619,9 @@ def main():
     state = load_state()
     stats = {'retailer_searches': 0, 'retailer_failed': 0, 'shopping_searches': 0,
              'shopping_failed': 0, 'model_searches': 0, 'model_search_failed': 0,
-             'model_missing': 0, 'model_budget_skipped': 0}
+             'model_missing': 0, 'model_budget_skipped': 0, 'model_cache_hits': 0,
+             'retailer_pages_checked': 0, 'retailer_pages_accessible': 0,
+             'retailer_pages_unavailable': 0}
     candidates = []
     inspected = {}
     for domain in STORES:
@@ -587,7 +639,12 @@ def main():
             found = []
             if url:
                 if url not in inspected:
-                    found, _ = inspect(url, domain)
+                    found, page_status = inspect(url, domain)
+                    stats['retailer_pages_checked'] += 1
+                    if page_status == 'accessible':
+                        stats['retailer_pages_accessible'] += 1
+                    else:
+                        stats['retailer_pages_unavailable'] += 1
                     inspected[url] = found
                     candidates.extend(found)
                 else:
@@ -613,7 +670,12 @@ def main():
         found = []
         if domain:
             if deal['url'] not in inspected:
-                found, _ = inspect(deal['url'], domain)
+                found, page_status = inspect(deal['url'], domain)
+                stats['retailer_pages_checked'] += 1
+                if page_status == 'accessible':
+                    stats['retailer_pages_accessible'] += 1
+                else:
+                    stats['retailer_pages_unavailable'] += 1
                 inspected[deal['url']] = found
                 candidates.extend(found)
             else:
@@ -623,12 +685,15 @@ def main():
     # Known model first only when it actually appears in a qualifying listing.
     candidates.sort(key=lambda d: (not verified(d), extract_model(d) not in KNOWN_PRIORITY,
                                    d.get('inverter') != 'positive',
+                                   not bool(extract_model(d)),
                                    money(d['price']) or MAX_PRICE))
     seen_keys = set()
+    deferred = set()
+    failed_models = set()
     failures = 0
     count = {'verified': 0, 'potential': 0, 'sent': 0}
     for deal in candidates:
-        if not verify_model(deal, state['v5_model_cache'], stats):
+        if not verify_model(deal, state['v5_model_cache'], stats, deferred, failed_models):
             continue
         key = deal_key(deal)
         signature = deal_signature(deal)
@@ -662,6 +727,7 @@ def main():
                    f"Verified deals: {count['verified']}\nPotential deals: {count['potential']}\n"
                    f"New alerts sent: {count['sent']}\n"
                    f"Retailer search failures: {stats['retailer_failed']}/{stats['retailer_searches']}\n"
+                   f"Retailer pages unavailable: {stats['retailer_pages_unavailable']}/{stats['retailer_pages_checked']}\n"
                    f"Shopping search failures: {stats['shopping_failed']}/{stats['shopping_searches']}\n"
                    f"Model searches: {stats['model_searches']}/{MAX_MODEL_SEARCHES}; failures: {stats['model_search_failed']}")
         try:
