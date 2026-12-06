@@ -65,10 +65,44 @@ def inspect(url, domain):
                 deal=match(p,url)
                 if deal: return deal
 
+
 def notify(d):
-    r=requests.post(f"https://graph.facebook.com/{os.environ['WA_API_VERSION']}/{os.environ['WA_PHONE_ID']}/messages",headers={'Authorization':'Bearer '+os.environ['WA_TOKEN']},json={'messaging_product':'whatsapp','to':os.environ['WA_TO'],'type':'template','template':{'name':os.environ.get('WA_TEMPLATE','microwave_deal'),'language':{'code':'en_US'},'components':[{'type':'body','parameters':[{'type':'text','text':str(v)} for v in (d['name'],d['capacity'],d['price'],d['old'],d['url'])]}]}},timeout=25)
+    token = os.environ['TELEGRAM_BOT_TOKEN']
+    chat_id = os.environ['TELEGRAM_CHAT_ID']
+
+    price = float(d['price'])
+    old = float(d['old'])
+    discount = round((old - price) / old * 100)
+    store = urlsplit(d['url']).hostname
+
+    message = (
+        "🔥 MICROWAVE DEAL FOUND!\n\n"
+        f"📦 Product: {d['name']}\n"
+        f"📏 Capacity: {d['capacity']:g} L\n"
+        "⚡ Technology: Inverter\n"
+        f"💰 Sale price: AED {price:.2f}\n"
+        f"🏷 Original price: AED {old:.2f}\n"
+        f"📉 Discount: {discount}%\n"
+        f"💵 Savings: AED {old-price:.2f}\n"
+        f"🏪 Store: {store}\n"
+        "✅ In stock\n\n"
+        f"🛒 Buy here:\n{d['url']}"
+    )
+
+    r = requests.post(
+        f"https://api.telegram.org/bot{token}/sendMessage",
+        json={
+            'chat_id': chat_id,
+            'text': message
+        },
+        timeout=25
+    )
+
     r.raise_for_status()
-    if not r.json().get('messages'): raise RuntimeError('WhatsApp did not accept message')
+
+    if not r.json().get('ok'):
+        raise RuntimeError('Telegram notification failed')
+
 
 def main():
     seen=json.loads(STATE.read_text()) if STATE.exists() else {}
