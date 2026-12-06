@@ -23,6 +23,14 @@
       "evidence": [],
       "checked_at": "2026-12-06T07:43:46.917100+00:00",
       "expires_at": "2026-12-09T07:43:46.917100+00:00"
+    },
+    "model:R-77AT-ST": {
+      "status": "unknown",
+      "source": "search_snippet",
+      "evidence_url": "",
+      "evidence": [],
+      "checked_at": "2026-12-06T08:17:20.682991+00:00",
+      "expires_at": "2026-12-09T08:17:20.682991+00:00"
     }
   }
 }
