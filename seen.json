@@ -1,1 +1,28 @@
-{}
+{
+  "v5_model_cache": {
+    "name:bm 30 liters digital microwave oven with auto cooking menu silver": {
+      "status": "unknown",
+      "source": "search_snippet",
+      "evidence_url": "",
+      "evidence": [],
+      "checked_at": "2026-12-06T07:43:41.681386+00:00",
+      "expires_at": "2026-12-09T07:43:41.681386+00:00"
+    },
+    "name:afra japan 30l microwave oven with digital control 1200w": {
+      "status": "unknown",
+      "source": "search_snippet",
+      "evidence_url": "",
+      "evidence": [],
+      "checked_at": "2026-12-06T07:43:43.674098+00:00",
+      "expires_at": "2026-12-09T07:43:43.674098+00:00"
+    },
+    "name:geepas 30l digital microwave oven": {
+      "status": "unknown",
+      "source": "search_snippet",
+      "evidence_url": "",
+      "evidence": [],
+      "checked_at": "2026-12-06T07:43:46.917100+00:00",
+      "expires_at": "2026-12-09T07:43:46.917100+00:00"
+    }
+  }
+}
