@@ -51,7 +51,20 @@ def match(product, url):
 def inspect(url, domain):
     host=urlsplit(url).hostname or ''
     if not (host==domain or host.endswith('.'+domain)): return
-    r=requests.get(url,timeout=20,headers={'User-Agent':'MicrowaveDealTracker/1.0'},allow_redirects=False)
+    r = requests.get(
+        url,
+        timeout=30,
+        headers={
+            'User-Agent': 'MicrowaveDealTracker/1.0',
+            'Accept': 'text/html,application/xhtml+xml',
+            'Accept-Language': 'en-AE,en;q=0.9'
+        },
+        allow_redirects=False
+    )
+    logging.info(
+        'Retailer: %s | HTTP status: %s',
+        domain, r.status_code
+    )
     r.raise_for_status()
     if r.status_code != 200: return
     soup=BeautifulSoup(r.text,'html.parser')
